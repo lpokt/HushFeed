@@ -1,0 +1,132 @@
+# Builds HushFeed's newest code (SysAdminDoc/HushFeed, branch main) with the German-only patch and
+# publishes it as this fork's own patch source. Unofficial; HushFeed is GPLv3 and so is this.
+name: German build
+
+on:
+  schedule:
+    - cron: "17 3,15 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if nothing changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: german-build
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UPSTREAM: SysAdminDoc/HushFeed
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Get this fork
+        uses: actions/checkout@v7
+        with:
+          path: fork
+
+      - name: Get HushFeed's newest code
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: main
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Look for changes
+        id: check
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          test -f fork/german-only-feed.patch || { echo "::error::german-only-feed.patch is missing from the main page of this fork."; exit 1; }
+          sha=$(git -C src rev-parse HEAD)
+          state="$sha $(sha256sum < fork/german-only-feed.patch | cut -d' ' -f1)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE" != "true" ] && [ "$(cat fork/german-state.txt 2>/dev/null)" = "$state" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing new in HushFeed since the last build." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Add the German patch
+        id: patch
+        if: steps.check.outputs.build == 'true'
+        working-directory: src
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git apply --3way ../fork/german-only-feed.patch; then
+            files=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+            echo "::error::HushFeed changed code the German patch touches: ${files:-see the log}. The last release still works. The patch needs an update."
+            exit 1
+          fi
+          base=$(sed -n 's/^version *= *//p' gradle.properties | tr -d '[:space:]')
+          version="$base-german.$GITHUB_RUN_NUMBER"
+          sed -i "s/^version *=.*/version = $version/" gradle.properties
+          sed -i '/about {/,/}/s/name = "Hushfeed"/name = "Hushfeed German (unofficial)"/' patches/build.gradle.kts
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java
+        if: steps.check.outputs.build == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build
+        id: build
+        if: steps.check.outputs.build == 'true'
+        working-directory: src
+        env:
+          VERSION: ${{ steps.patch.outputs.version }}
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew --no-daemon :patches:generatePatchesList
+          tiktok=$(jq -r '.patches[] | select(.name == "German only feed") | .compatiblePackages["com.zhiliaoapp.musically"] | join(", ")' patches-list.json)
+          test -n "$tiktok" || { echo "::error::The build does not contain German only feed."; exit 1; }
+          git add -A
+          git commit -qm "German build $VERSION"
+          ./gradlew --no-daemon :patches:buildAndroid
+          test -f "patches/build/release/patches-$VERSION.mpp"
+          echo "tiktok=$tiktok" >> "$GITHUB_OUTPUT"
+
+      - name: Publish
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.patch.outputs.version }}
+          TIKTOK: ${{ steps.build.outputs.tiktok }}
+          SHA: ${{ steps.check.outputs.sha }}
+          STATE: ${{ steps.check.outputs.state }}
+        run: |
+          notes="Unofficial German-only build of HushFeed for TikTok $TIKTOK. Made from https://github.com/$UPSTREAM/commit/$SHA with german-only-feed.patch. Unreleased HushFeed code, so expect bugs."
+          # The full source of this build, which the GPL asks for beside the bundle.
+          git -C src archive --format=tar.gz -o "$PWD/source-$VERSION.tar.gz" HEAD
+          gh release create "v$VERSION" "src/patches/build/release/patches-$VERSION.mpp" "source-$VERSION.tar.gz" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --notes "$notes"
+          cd fork
+          jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%S)" --arg notes "$notes" --arg version "$VERSION" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/patches-$VERSION.mpp" \
+            '{created_at: $at, description: $notes, download_url: $url, signature_download_url: "", version: $version}' > patches-bundle.json
+          echo "$STATE" > german-state.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add patches-bundle.json german-state.txt
+          git commit -qm "German build $VERSION"
+          git pull -q --rebase
+          git push -q
+          echo "Published $VERSION for TikTok $TIKTOK." >> "$GITHUB_STEP_SUMMARY"

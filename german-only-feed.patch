@@ -1,0 +1,1289 @@
+From 4ad3433e932f8e32a8dd5744438a16dd23c153b4 Mon Sep 17 00:00:00 2001
+From: lpokt <lpokt@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 16:57:01 +0300
+Subject: [PATCH] Add German only feed, a strict language filter for For You
+
+---
+ .../tiktok/blockauthor/BlockFeedAdvance.java  |   8 +
+ .../blockauthor/CurrentVideoAuthor.java       |   1 +
+ .../tiktok/feedfilter/CreatorExceptions.java  |   3 +-
+ .../tiktok/feedfilter/FeedFilterFeedback.java |   1 +
+ .../tiktok/feedfilter/FeedItemsFilter.java    |  37 ++++
+ .../tiktok/feedfilter/GermanOnlyFilter.java   |  74 ++++++++
+ .../tiktok/feedfilter/GermanOnlyRefill.java   | 139 ++++++++++++++
+ .../tiktok/feedfilter/GermanOnlySkip.java     | 107 +++++++++++
+ .../tiktok/feedfilter/GermanText.java         | 105 +++++++++++
+ .../extension/tiktok/settings/Settings.java   |  15 ++
+ .../tiktok/settings/SettingsBackup.java       |   1 +
+ .../tiktok/settings/SettingsStatus.java       |   2 +
+ .../FeedFilterPreferenceCategory.java         |  34 ++++
+ .../tiktok/feedfilter/GermanOnlyFeedTest.java | 141 +++++++++++++++
+ .../feedfilter/GermanOnlyRefillTest.java      | 169 ++++++++++++++++++
+ .../tiktok/feedfilter/GermanOnlySkipTest.java | 110 ++++++++++++
+ .../tiktok/feedfilter/GermanTextTest.java     |  47 +++++
+ .../tiktok/feedfilter/GermanOnlyFeedPatch.kt  |  44 +++++
+ 18 files changed, 1037 insertions(+), 1 deletion(-)
+ create mode 100644 extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyFilter.java
+ create mode 100644 extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyRefill.java
+ create mode 100644 extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlySkip.java
+ create mode 100644 extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanText.java
+ create mode 100644 extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyFeedTest.java
+ create mode 100644 extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyRefillTest.java
+ create mode 100644 extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlySkipTest.java
+ create mode 100644 extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanTextTest.java
+ create mode 100644 patches/src/main/kotlin/app/morphe/patches/tiktok/feedfilter/GermanOnlyFeedPatch.kt
+
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/blockauthor/BlockFeedAdvance.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/blockauthor/BlockFeedAdvance.java
+index 686577d3546585a9296a85f1485d8785cf7596d0..eb8511d8127f3264d29b9ac64971548dd5eb433a 100644
+--- a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/blockauthor/BlockFeedAdvance.java
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/blockauthor/BlockFeedAdvance.java
+@@ -63,6 +63,14 @@ public final class BlockFeedAdvance {
+         return captured;
+     }
+ 
++    /** Moves the feed on from {@code videoId} while it's the one on screen. True when it moved. */
++    public static boolean skip(String videoId) {
++        VideoAuthor current = CurrentVideoAuthor.get();
++        if (current == null || !videoId.equals(current.awemeId)) return false;
++        BlockFeedAdvance captured = capture(current);
++        return captured != null && captured.advance();
++    }
++
+     private static BlockFeedAdvance captureOn(Activity activity, VideoAuthor author) {
+         if (author == null || author.awemeId == null || author.awemeId.isEmpty()) return null;
+         View pager = findPager(activity.findViewById(android.R.id.content));
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/blockauthor/CurrentVideoAuthor.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/blockauthor/CurrentVideoAuthor.java
+index 1bcd0498a4f5b86de9270afc1e5fb7843b200283..60afb540f31a4a1c158c53e8f46390244b10c8fa 100644
+--- a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/blockauthor/CurrentVideoAuthor.java
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/blockauthor/CurrentVideoAuthor.java
+@@ -274,6 +274,7 @@ public final class CurrentVideoAuthor {
+             app.morphe.extension.tiktok.feed.AuthorRegion.onVideoChanged();
+             // Latest first on Following sorts only below the video the reader has reached.
+             app.morphe.extension.tiktok.feedfilter.FollowingLatestFirst.onCurrentVideo(newId);
++            app.morphe.extension.tiktok.feedfilter.GermanOnlySkip.onCurrentVideo(newId);
+ 
+             if (item != null && item.aweme != null) {
+                 CurrentVideoSound.update(item.aweme);
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/CreatorExceptions.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/CreatorExceptions.java
+index 918b0e353481f2852b29747063e209ad1b9f6e0e..2b61f5ea99f5c303cd234514c91eb6be1672218d 100644
+--- a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/CreatorExceptions.java
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/CreatorExceptions.java
+@@ -71,6 +71,7 @@ public final class CreatorExceptions {
+             LiveFilter.class,
+             LiveFilter.HiddenLiveHostFilter.class,
+             ShopFilter.class,
++            GermanOnlyFilter.class,
+             SoundFilter.class,
+             ContentMarkerFilters.PaidPartnershipFilter.class,
+             AdsFilter.CreatorCommissionFilter.class,
+@@ -263,7 +264,7 @@ public final class CreatorExceptions {
+         }
+     }
+ 
+-    private static Set<String> parse(String source) {
++    static Set<String> parse(String source) {
+         Set<String> exact = new LinkedHashSet<>();
+         for (String entry : AdvancedFeedRules.rawTerms(source)) {
+             String trimmed = entry.trim();
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/FeedFilterFeedback.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/FeedFilterFeedback.java
+index fda466515107eaf269456044accc0db150a624d9..8c4a2d4139668c9e715634f0c3106da8cd901007 100644
+--- a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/FeedFilterFeedback.java
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/FeedFilterFeedback.java
+@@ -345,6 +345,7 @@ final class FeedFilterFeedback {
+         if ("KeptWordsFilter".equals(reason)) return "Only show videos with these words";
+         if ("RegionFilter".equals(reason)) return "Country filters";
+         if ("CaptionLanguageFilter".equals(reason)) return "Caption languages";
++        if ("GermanOnlyFilter".equals(reason)) return "German only feed";
+         if ("PublicationAgeFilter".equals(reason)) return "Post age";
+         if ("AccountAgeFilter".equals(reason)) return "Account age";
+         if ("QualityFilter".equals(reason)) return "Length and views per like";
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/FeedItemsFilter.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/FeedItemsFilter.java
+index b9e5afdc4bf3d0de04f8c0212ceac6815406a89e..e062caf61dd55188f7e8e52efdeecc07f82ee4b4 100644
+--- a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/FeedItemsFilter.java
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/FeedItemsFilter.java
+@@ -39,6 +39,10 @@ import java.util.Collections;
+ import java.util.concurrent.atomic.AtomicInteger;
+ 
+ public final class FeedItemsFilter {
++    /** German only feed, For You's strict language rule, from a patch of its own. */
++    private static final GermanOnlyFilter GERMAN_ONLY_FILTER = new GermanOnlyFilter();
++    static final String GERMAN_ONLY_REASON = "GermanOnlyFilter";
++
+     /** Route names for the diagnostic report. The exported counters are read by these. */
+     static final String SEARCH_SOURCE = "SearchMixFeedList";
+     static final String FINAL_INSERT_SOURCE = "FinalInsert:";
+@@ -193,9 +197,15 @@ public final class FeedItemsFilter {
+ 
+     private FeedItemsFilter() {}
+ 
++    /** Whether German only feed is patched in and on. */
++    static boolean germanOnly() {
++        return GERMAN_ONLY_FILTER.getEnabled();
++    }
++
+     private static List<IFilter> forYouFilters() {
+         List<IFilter> filters = new ArrayList<>(CONTENT_FILTERS);
+         filters.add(UNPERSONALIZED_FILTER);
++        filters.add(GERMAN_ONLY_FILTER);
+         filters.add(KEPT_WORDS_FILTER);
+         // First, so it names your own post before any rule your own posts are spared from.
+         filters.add(0, OWN_FILTER);
+@@ -263,7 +273,10 @@ public final class FeedItemsFilter {
+     public static void filter(FeedItemList feedItemList) {
+         markMainFeed(feedItemList);
+         app.morphe.extension.tiktok.interaction.KeptFeed.withoutRepeats(feedItemList);
++        // Read before the filter, though TikTok's fetch has often had it run once by now.
++        int before = feedItemList == null || feedItemList.items == null ? 0 : feedItemList.items.size();
+         filterList(feedItemList);
++        GermanOnlyRefill.refill(feedItemList, before);
+     }
+ 
+     /**
+@@ -1730,6 +1743,10 @@ public final class FeedItemsFilter {
+         if (seenHeldBack) SeenVideoHistory.warmUp();
+         // Your own post opened from a link or a notification is one you chose to watch (#784).
+         if (isTikTokFeedItemList(owner) && !isMainFeedList((FeedItemList) owner)) activeContentFilters.remove(OWN_FILTER);
++        // The same for German only feed: a collection the reader opened keeps all its videos.
++        if (isTikTokFeedItemList(owner) && !isMainFeedList((FeedItemList) owner)) {
++            activeContentFilters.remove(GERMAN_ONLY_FILTER);
++        }
+         List<IFilter> activeRangeFilters = getActiveFilters(RANGE_FILTERS);
+         if (activeContentFilters.isEmpty() && activeRangeFilters.isEmpty()) {
+             FeedCapture.noRules(source);
+@@ -1788,6 +1805,7 @@ public final class FeedItemsFilter {
+         double closestDistance = Double.POSITIVE_INFINITY;
+         List unpersonalized = new ArrayList();
+         List unmatched = new ArrayList();
++        List notGerman = new ArrayList();
+         OwnPosts own = new OwnPosts();
+         if (countDistribution) FeedFilterCounters.sawList(FOR_YOU_DISTRIBUTION_SOURCE, initialSize);
+         for (Object container : snapshot) {
+@@ -1839,6 +1857,11 @@ public final class FeedItemsFilter {
+                 if (contentReason.equals(KEPT_WORDS_REASON) && getFilterReason(activeRangeFilters, item) == null) {
+                     unmatched.add(container);
+                 }
++                if (contentReason.equals(GERMAN_ONLY_REASON) && getFilterReason(activeRangeFilters, item) == null) {
++                    // A video in no known language goes back before one known to be foreign.
++                    boolean unknown = GermanOnlyFilter.verdict(item) == GermanText.Verdict.UNKNOWN;
++                    notGerman.add(unknown ? 0 : notGerman.size(), container);
++                }
+                 contentRemoved++;
+                 incrementReason(reasonCounts, contentReason);
+                 logItem(item, contentReason, verbose);
+@@ -1899,6 +1922,20 @@ public final class FeedItemsFilter {
+                     + " For You videos without a kept word, since hiding them all would have left nothing");
+             }
+         }
++        // And for German only feed, for the same reason: an empty batch stalls the feed.
++        if (rangeKept.isEmpty() && !notGerman.isEmpty()) {
++            Object first = notGerman.get(0);
++            putBack = PutBack.of(extractor.extract(first), GERMAN_ONLY_FILTER);
++            if (putBack != null) GermanOnlySkip.kept(putBack.aid);
++            if (capture != null) {
++                capture.putBack(extractor.extract(first), GERMAN_ONLY_REASON, "batch-without-german");
++            }
++            rangeKept.add(first);
++            contentRemoved--;
++            int left = reasonCounts.get(GERMAN_ONLY_REASON) - 1;
++            if (left > 0) reasonCounts.put(GERMAN_ONLY_REASON, left);
++            else reasonCounts.remove(GERMAN_ONLY_REASON);
++        }
+         if (countDistribution) {
+             Integer dropped = reasonCounts.get(UNPERSONALIZED_REASON);
+             // A diagnostic share of this list's removals: the list's own count below adds them to
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyFilter.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyFilter.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..95a7d033d3e43516f52150022f4fe4be49fc5efa
+--- /dev/null
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyFilter.java
+@@ -0,0 +1,74 @@
++/*
++ * Copyright 2026 Hushfeed contributors
++ * https://github.com/SysAdminDoc/hushfeed
++ *
++ * Built on icysymmetra/tiktok-patches-for-morphe (GPL-3.0).
++ */
++package app.morphe.extension.tiktok.feedfilter;
++
++import app.morphe.extension.tiktok.blockauthor.Reflect;
++import app.morphe.extension.tiktok.settings.Settings;
++import app.morphe.extension.tiktok.settings.SettingsStatus;
++
++import java.util.Collections;
++import java.util.Set;
++
++import com.ss.android.ugc.aweme.feed.model.Aweme;
++
++/**
++ * German only feed: keeps a For You video only when something says it's German. Stricter than
++ * {@link CaptionLanguageFilter}, which keeps every video TikTok gives no caption language for.
++ *
++ * <p>TikTok's own word on the captions' language decides when there is one. Without it the
++ * description decides, then the text stickers. A video that says nothing either way is hidden.
++ */
++public final class GermanOnlyFilter implements IFilter {
++    private static final String GERMAN = "de";
++    private static String creatorsFrom = "";
++    private static Set<String> creators = Collections.emptySet();
++
++    @Override
++    public boolean getEnabled() {
++        return SettingsStatus.germanOnlyFeedEnabled && Settings.GERMAN_ONLY_FEED.get();
++    }
++
++    @Override
++    public boolean getFiltered(Aweme item) {
++        GermanText.Verdict verdict = verdict(item);
++        return verdict == GermanText.Verdict.OTHER
++                || verdict == GermanText.Verdict.UNKNOWN && Settings.GERMAN_HIDE_UNCLEAR.get();
++    }
++
++    static GermanText.Verdict verdict(Aweme item) {
++        Set<String> creators = creators();
++        if (!creators.isEmpty() && CreatorIdentity.of(item).namedIn(creators)) return GermanText.Verdict.GERMAN;
++        String language = captionLanguage(item);
++        if (language != null) {
++            return GERMAN.equals(language) ? GermanText.Verdict.GERMAN : GermanText.Verdict.OTHER;
++        }
++        GermanText.Verdict description = GermanText.of(Reflect.string(item, "getDesc", "desc"));
++        if (description != GermanText.Verdict.UNKNOWN) return description;
++        return GermanText.of(String.join(" ", AdvancedFeedRules.stickerTexts(item)));
++    }
++
++    /** Creators that count as German, parsed again only when the list changed. */
++    private static synchronized Set<String> creators() {
++        String source = Settings.GERMAN_CREATORS.get();
++        if (!source.equals(creatorsFrom)) {
++            creators = CreatorExceptions.parse(source);
++            creatorsFrom = source;
++        }
++        return creators;
++    }
++
++    /** The original caption track's language, else the one the caption model names, or null. */
++    private static String captionLanguage(Aweme item) {
++        String track = CaptionLanguageFilter.originalLanguage(item);
++        if (track != null) return track;
++        Object video = Reflect.property(item, "getVideo", "video");
++        Object model = Reflect.property(video, "getCaptionModel", "captionModel");
++        Object original = Reflect.readField(model, "originalCaptionLanguage");
++        return original == null ? null
++                : CaptionLanguageFilter.primary(Reflect.string(original, "getLanguageCode", "languageCode"));
++    }
++}
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyRefill.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyRefill.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..8a1ceedf5f134bdedd26e0dba32a6f45c989e578
+--- /dev/null
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyRefill.java
+@@ -0,0 +1,139 @@
++/*
++ * Copyright 2026 Hushfeed contributors
++ * https://github.com/SysAdminDoc/hushfeed
++ *
++ * Built on icysymmetra/tiktok-patches-for-morphe (GPL-3.0).
++ */
++package app.morphe.extension.tiktok.feedfilter;
++
++import android.os.Looper;
++
++import app.morphe.extension.shared.Logger;
++import app.morphe.extension.tiktok.settings.Settings;
++
++import com.ss.android.ugc.aweme.feed.model.Aweme;
++import com.ss.android.ugc.aweme.feed.model.FeedItemList;
++
++import java.lang.reflect.Method;
++import java.util.ArrayList;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Set;
++
++/**
++ * German only feed's supply. When a For You page comes back with too few German videos, the same
++ * request is made again, on TikTok's own network thread and before the feed gets the page, and the
++ * German videos of those pages go into this one. The reader sees one page of German videos rather
++ * than the one foreign video an all-foreign page would have to keep.
++ *
++ * <p>Bounded by pages and by time, both in the settings, and it ends early when TikTok answers with nothing new.
++ */
++public final class GermanOnlyRefill {
++    interface Fetch { Object page() throws Exception; }
++    interface Clock { long now(); }
++
++    static Clock clock = () -> System.nanoTime() / 1_000_000L;
++
++    private static final ThreadLocal<Fetch> REQUEST = new ThreadLocal<>();
++    private static final ThreadLocal<Boolean> REFILLING = new ThreadLocal<>();
++
++    private GermanOnlyRefill() {}
++
++    /** TikTok starts a For You request. Keeps what it takes to make the same one again. */
++    public static void onFetch(Object service, Object params) {
++        try {
++            if (REFILLING.get() != null) return;
++            REQUEST.remove();
++            if (service == null || params == null || !FeedItemsFilter.germanOnly()) return;
++            if (Looper.myLooper() != null && Looper.myLooper() == Looper.getMainLooper()) return;
++            Method method = fetchMethod(service.getClass(), params);
++            if (method != null) REQUEST.set(() -> method.invoke(service, params));
++        } catch (Throwable failure) {
++            Logger.printException(() -> "German only feed could not read the feed request", failure);
++        }
++    }
++
++    private static Method fetchMethod(Class<?> type, Object params) {
++        for (Method method : type.getMethods()) {
++            Class<?>[] parameters = method.getParameterTypes();
++            if ("fetchFeedList".equals(method.getName()) && parameters.length == 1
++                    && parameters[0].isInstance(params)
++                    && FeedItemList.class.isAssignableFrom(method.getReturnType())) {
++                method.setAccessible(true);
++                return method;
++            }
++        }
++        return null;
++    }
++
++    /**
++     * Adds German videos to a filtered page.
++     *
++     * @param before how many videos TikTok sent. A page of one is a video a link opened, or a
++     *               single insert, and stays as it is.
++     */
++    @SuppressWarnings({"rawtypes", "unchecked"})
++    static void refill(FeedItemList page, int before) {
++        if (REFILLING.get() != null) return;
++        Fetch fetch = REQUEST.get();
++        REQUEST.remove();
++        if (fetch == null || page == null || page.items == null || before == 1) return;
++        if (!FeedItemsFilter.germanOnly()) return;
++        int maxPages = Settings.GERMAN_EXTRA_PAGES.get();
++        int wanted = Settings.GERMAN_VIDEOS_WANTED.get();
++        long maxMs = Settings.GERMAN_SEARCH_SECONDS.get() * 1000L;
++        if (maxPages <= 0) return;
++
++        Set<String> known = new HashSet<>();
++        int german = 0;
++        for (Object item : page.items) {
++            if (!(item instanceof Aweme)) continue;
++            known.add(((Aweme) item).getAid());
++            if (isGerman(item)) german++;
++        }
++        if (german >= wanted) return;
++
++        List<Object> found = new ArrayList<>();
++        long start = clock.now();
++        int asked = 0;
++        REFILLING.set(true);
++        try {
++            while (german + found.size() < wanted && asked < maxPages && clock.now() - start < maxMs) {
++                asked++;
++                // Comes back through the same hook, so every feed rule has already run on it.
++                Object answer = fetch.page();
++                if (!(answer instanceof FeedItemList)) break;
++                List items = ((FeedItemList) answer).items;
++                if (items == null || items.isEmpty()) break;
++                boolean fresh = false;
++                for (Object item : new ArrayList<Object>(items)) {
++                    if (!(item instanceof Aweme) || !known.add(((Aweme) item).getAid())) continue;
++                    fresh = true;
++                    if (isGerman(item)) found.add(item);
++                }
++                if (!fresh) break;
++            }
++        } catch (Throwable failure) {
++            // What was found so far is still good, and without any the page stays as it was.
++            Logger.printException(() -> "German only feed could not fetch another page", failure);
++        } finally {
++            REFILLING.remove();
++        }
++        int pages = asked;
++        Logger.printDebug(() -> "German only feed: " + found.size() + " German videos from " + pages + " more pages");
++        if (found.isEmpty()) return;
++
++        List<Object> full = new ArrayList<>();
++        for (Object item : page.items) {
++            // The foreign video kept so the page wasn't empty isn't needed any more.
++            if (item instanceof Aweme && GermanOnlySkip.isKept(((Aweme) item).getAid())) continue;
++            full.add(item);
++        }
++        full.addAll(found);
++        page.items = full;
++    }
++
++    private static boolean isGerman(Object item) {
++        return GermanOnlyFilter.verdict((Aweme) item) == GermanText.Verdict.GERMAN;
++    }
++}
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlySkip.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlySkip.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..b1d2a64ed4b1ca72635702fc220eb5edafcb4073
+--- /dev/null
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanOnlySkip.java
+@@ -0,0 +1,107 @@
++/*
++ * Copyright 2026 Hushfeed contributors
++ * https://github.com/SysAdminDoc/hushfeed
++ *
++ * Built on icysymmetra/tiktok-patches-for-morphe (GPL-3.0).
++ */
++package app.morphe.extension.tiktok.feedfilter;
++
++import app.morphe.extension.shared.Logger;
++import app.morphe.extension.shared.Utils;
++import app.morphe.extension.tiktok.blockauthor.BlockFeedAdvance;
++import app.morphe.extension.tiktok.settings.Settings;
++
++import java.util.LinkedHashMap;
++import java.util.Map;
++
++/**
++ * German only feed's way past the one video a batch without German has to keep. When that video
++ * comes up, the feed moves on by itself. It's often the last one loaded, so this waits a while
++ * for the next batch. Each video is skipped once: swiping back to it shows it.
++ */
++public final class GermanOnlySkip {
++    static final long RETRY_MS = 250;
++    /** Ten seconds for the next batch to arrive. After that the video stays until a swipe. */
++    static final int MAX_TRIES = 40;
++    /** Skips in a row before one is left on screen, so a feed with no German isn't fetched forever. */
++    static final int MAX_IN_A_ROW = 15;
++    private static final int MAX_REMEMBERED = 64;
++
++    interface Mover { boolean moveOnFrom(String aid); }
++    interface Later { void run(Runnable task, long delayMs); }
++
++    static Mover mover = BlockFeedAdvance::skip;
++    static Later later = Utils::runOnMainThreadDelayed;
++
++    private static final Map<String, Boolean> KEPT = new LinkedHashMap<String, Boolean>() {
++        @Override
++        protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
++            return size() > MAX_REMEMBERED;
++        }
++    };
++    private static String current;
++    private static int inARow;
++
++    private GermanOnlySkip() {}
++
++    private static boolean on() {
++        return FeedItemsFilter.germanOnly() && Settings.GERMAN_AUTO_SKIP.get();
++    }
++
++    /** The filter kept this video only so the batch wasn't empty. */
++    static synchronized void kept(String aid) {
++        if (aid != null && !aid.isEmpty()) KEPT.put(aid, true);
++    }
++
++    static synchronized boolean isKept(String aid) {
++        return KEPT.containsKey(aid);
++    }
++
++    /** Another video is on screen. Called for every video, so it does nothing for most. */
++    public static synchronized void onCurrentVideo(String aid) {
++        current = aid;
++        if (aid == null) return;
++        if (!KEPT.containsKey(aid)) {
++            inARow = 0;
++            return;
++        }
++        if (!on()) return;
++        if (inARow >= MAX_IN_A_ROW) {
++            KEPT.remove(aid);
++            inARow = 0;
++            Logger.printDebug(() -> "German only feed: no German in " + MAX_IN_A_ROW + " batches, stopped skipping");
++            return;
++        }
++        later.run(() -> attempt(aid, 1), RETRY_MS);
++    }
++
++    private static void attempt(String aid, int tries) {
++        synchronized (GermanOnlySkip.class) {
++            if (!aid.equals(current) || !KEPT.containsKey(aid) || !on()) return;
++        }
++        boolean moved;
++        try {
++            // Outside the lock: moving the pager can report the next video from inside this call.
++            moved = mover.moveOnFrom(aid);
++        } catch (RuntimeException failure) {
++            Logger.printException(() -> "German only feed could not skip a video", failure);
++            return;
++        }
++        synchronized (GermanOnlySkip.class) {
++            if (moved) {
++                KEPT.remove(aid);
++                inARow++;
++                return;
++            }
++        }
++        if (tries < MAX_TRIES) later.run(() -> attempt(aid, tries + 1), RETRY_MS);
++    }
++
++    static synchronized void resetForTests() {
++        KEPT.clear();
++        current = null;
++        inARow = 0;
++        mover = BlockFeedAdvance::skip;
++        later = Utils::runOnMainThreadDelayed;
++    }
++}
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanText.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanText.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..6bd2cd18e49acc8a0f7d7619bd1984fae1d8a39f
+--- /dev/null
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/feedfilter/GermanText.java
+@@ -0,0 +1,105 @@
++/*
++ * Copyright 2026 Hushfeed contributors
++ * https://github.com/SysAdminDoc/hushfeed
++ *
++ * Built on icysymmetra/tiktok-patches-for-morphe (GPL-3.0).
++ */
++package app.morphe.extension.tiktok.feedfilter;
++
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.HashSet;
++import java.util.Locale;
++import java.util.Set;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/**
++ * Says whether a short text reads as German, from its function words and hashtags. It is a
++ * guess: a caption of two words or only emoji gives nothing to go on and reads as UNKNOWN.
++ * No Android types, so it runs in a plain JVM test.
++ */
++final class GermanText {
++    enum Verdict { GERMAN, OTHER, UNKNOWN }
++
++    private static final Pattern LINK_OR_MENTION = Pattern.compile("https?://\\S+|@[\\p{L}\\p{N}_.]+");
++    private static final Pattern HASHTAG = Pattern.compile("#([\\p{L}\\p{N}_]+)");
++    private static final Pattern WORD = Pattern.compile("\\p{L}+");
++
++    /** Hashtags German speakers put on German videos. #germany and #deutschlernen are not. */
++    private static final Set<String> GERMAN_TAGS = set("deutsch aufdeutsch deutschland österreich "
++            + "oesterreich fürdich fuerdich fürdichseite fuerdichseite fürdichpage fuerdichpage "
++            + "deutschtiktok tiktokdeutschland germantiktok deutschememes lustigevideos viralvideosdeutsch");
++
++    /** Everyday words that are German and next to never another language's. */
++    private static final Set<String> GERMAN = set("ich nicht und ist sind wir ihr euch uns mich dich "
++            + "mir dir sich ein eine einen einem einer eines kein keine keinen das dass auch auf für "
++            + "mit von vom zum zur bei beim nach über unter wenn weil aber oder doch noch schon nur "
++            + "immer wieder heute morgen gestern jetzt hier dann warum wieso wie wer wo mein meine "
++            + "meinen meiner dein deine deinen sein seine ihre unser unsere euer eure haben habe habt "
++            + "hatte wird werden wurde kann kannst können könnt muss müssen soll sollte wollen möchte "
++            + "gibt macht machen mache geht gehen sehr mehr viel viele alle alles etwas nichts ganz "
++            + "gut besser beste neue neuen neuer neues leute freunde freundin mal eigentlich vielleicht "
++            + "zwischen gegen ohne durch damit deshalb trotzdem jeder jede jeden diese dieser dieses "
++            + "diesen welche welcher endlich leider danke bitte teil folge folgt rezept frage bist "
++            + "seid wäre würde würdet kennt kennst weiß lasst schreibt kommentare");
++    /** Words German shares with a neighbour. They only add to a text that has a word above. */
++    private static final Set<String> SHARED = set("der die den dem des es er sie du zu im in an am "
++            + "als so was war will hat bin man ja");
++    /** Everyday words of the other languages common in the feed. */
++    private static final Set<String> OTHER = set(
++            // English
++            "the and you your is are this that with for of to my me it we they have has not when what "
++            + "how why who from just like can be if on at but get got our his her she he do does dont "
++            + "i im its was will so no all one new part follow love best "
++            // Dutch
++            + "het een niet ik je jij wij van voor maar ook naar zijn heb hebben wat dit dat deze met "
++            + "bij als er nog wel geen mijn jouw "
++            // Danish, Swedish, Norwegian
++            + "jag och att det som inte på är med til ikke jeg af og av för den ett "
++            // French, Spanish, Portuguese, Italian
++            + "le la les des et est une pas pour que qui dans avec je tu il nous vous sur "
++            + "el los las y en un una por para con no es mi te se lo como cuando muy más "
++            + "o os da do em não você uma com meu minha isso "
++            + "che di non per sono il gli della questo ma "
++            // Turkish, Polish, Indonesian, Romanian
++            + "bir bu ve için çok ne ben sen değil mi nie się jest na to jak ze "
++            + "yang dan ini itu di aku kamu tidak ada și cu care din");
++
++    private GermanText() {}
++
++    private static Set<String> set(String words) {
++        return Collections.unmodifiableSet(new HashSet<>(Arrays.asList(words.trim().split("\\s+"))));
++    }
++
++    static Verdict of(String text) {
++        if (text == null || text.trim().isEmpty()) return Verdict.UNKNOWN;
++        String plain = LINK_OR_MENTION.matcher(text.toLowerCase(Locale.ROOT)).replaceAll(" ");
++
++        boolean germanTag = false;
++        Matcher tags = HASHTAG.matcher(plain);
++        while (tags.find()) germanTag |= GERMAN_TAGS.contains(tags.group(1));
++
++        int german = 0;
++        int shared = 0;
++        int other = 0;
++        int words = 0;
++        int foreignScript = 0;
++        Matcher matcher = WORD.matcher(HASHTAG.matcher(plain).replaceAll(" "));
++        while (matcher.find()) {
++            String word = matcher.group();
++            words++;
++            if (Character.UnicodeScript.of(word.codePointAt(0)) != Character.UnicodeScript.LATIN) foreignScript++;
++            // A word can be on two lists: "was", "will", "den" and "des" read as both.
++            if (GERMAN.contains(word) || word.indexOf('ß') >= 0) german++;
++            else if (SHARED.contains(word)) shared++;
++            if (OTHER.contains(word)) other++;
++        }
++        if (foreignScript > 0 && foreignScript * 2 >= words) return Verdict.OTHER;
++        int score = german * 2 + (german > 0 ? shared : 0) + (germanTag ? 3 : 0);
++        if (score > other * 2) return Verdict.GERMAN;
++        // One stray word from the lists says little either way; two or more say it's not German.
++        if (other >= 2) return Verdict.OTHER;
++        return Verdict.UNKNOWN;
++    }
++}
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/Settings.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/Settings.java
+index 0672ed47422ee13e684d65284028ec9571a4fa0b..a02abd13edd6cfd9ddee8ad8b28a9946b45d5f14 100644
+--- a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/Settings.java
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/Settings.java
+@@ -846,6 +846,21 @@ public class Settings extends BaseSettings {
+     /** Only show videos with these words (D#548): For You keeps a video only when its caption matches. */
+     public static final StringSetting KEPT_CAPTION_WORDS =
+             new FeedRuleStringSetting("kept_caption_words", false);
++    /** German only feed: on as soon as its patch is in, and only that patch shows the row. */
++    public static final BooleanSetting GERMAN_ONLY_FEED = new BooleanSetting("german_only_feed", TRUE);
++    public static final BooleanSetting GERMAN_HIDE_UNCLEAR =
++            new BooleanSetting("german_hide_unclear", TRUE, Setting.parent(GERMAN_ONLY_FEED));
++    public static final StringSetting GERMAN_CREATORS =
++            new FeedRuleStringSetting("german_creators", true, Setting.parent(GERMAN_ONLY_FEED));
++    /** Extra pages asked for while a page is short of German videos. Zero asks for none. */
++    public static final IntegerSetting GERMAN_EXTRA_PAGES =
++            new IntegerSetting("german_extra_pages", 8, Setting.parent(GERMAN_ONLY_FEED)).withRange(0, 20);
++    public static final IntegerSetting GERMAN_VIDEOS_WANTED =
++            new IntegerSetting("german_videos_wanted", 4, Setting.parent(GERMAN_ONLY_FEED)).withRange(1, 10);
++    public static final IntegerSetting GERMAN_SEARCH_SECONDS =
++            new IntegerSetting("german_search_seconds", 6, Setting.parent(GERMAN_ONLY_FEED)).withRange(1, 20);
++    public static final BooleanSetting GERMAN_AUTO_SKIP =
++            new BooleanSetting("german_auto_skip", TRUE, Setting.parent(GERMAN_ONLY_FEED));
+     /** Skip promo lines (#493): seek past caption lines holding a word from the list below. */
+     public static final BooleanSetting SKIP_PROMO_LINES = new BooleanSetting("skip_promo_lines", FALSE);
+     public static final StringSetting SKIP_PROMO_WORDS =
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/SettingsBackup.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/SettingsBackup.java
+index 07e0f7fe08f6674466c37e0e3a4f5322b86fe5ba..3610304ecac7052be257fd963f273e3b48cd8c96 100644
+--- a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/SettingsBackup.java
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/SettingsBackup.java
+@@ -885,6 +885,7 @@ public final class SettingsBackup {
+         }
+         if (setting == Settings.BLOCKED_CREATORS || setting == Settings.LOCAL_HIDDEN_CREATORS
+                 || setting == Settings.CREATOR_FILTER_EXCEPTIONS
++                || setting == Settings.GERMAN_CREATORS
+                 || setting == Settings.LIVE_KEPT_CREATORS
+                 || setting == Settings.LIVE_HIDDEN_CREATORS
+                 || setting == Settings.GHOST_MODE_EXCLUSIONS) {
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/SettingsStatus.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/SettingsStatus.java
+index ee59d034a4bd54d414b413e471951f1fe1468b7c..cde355ad38e0e3ba14773d783bb6ed6509dfd7be 100644
+--- a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/SettingsStatus.java
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/SettingsStatus.java
+@@ -29,6 +29,8 @@ public class SettingsStatus {
+     public static void enableSubtitleTools() { subtitleToolsEnabled = true; }
+     public static boolean captionsAvailableEnabled;
+     public static void enableCaptionsAvailable() { captionsAvailableEnabled = true; }
++    public static boolean germanOnlyFeedEnabled;
++    public static void enableGermanOnlyFeed() { germanOnlyFeedEnabled = true; }
+     public static boolean promoSkipEnabled;
+     public static void enablePromoSkip() { promoSkipEnabled = true; }
+     public static boolean screenCaptureEnabled;
+diff --git a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/preference/categories/FeedFilterPreferenceCategory.java b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/preference/categories/FeedFilterPreferenceCategory.java
+index 86270ff4aaa6432c7c4d758bfab34541f20c68bd..08b6b4d2ef660ea5f78a97fee382f9e69d73cfb9 100644
+--- a/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/preference/categories/FeedFilterPreferenceCategory.java
++++ b/extensions/tiktok/src/main/java/app/morphe/extension/tiktok/settings/preference/categories/FeedFilterPreferenceCategory.java
+@@ -60,6 +60,7 @@ public class FeedFilterPreferenceCategory extends ConditionalPreferenceCategory
+         // Each patch's rows go behind its own flag. The page is reachable when any of them
+         // is in the bundle, and a page reachable because of one of them must not offer the
+         // others' settings, which would sit there doing nothing.
++        if (SettingsStatus.feedFilterEnabled && SettingsStatus.germanOnlyFeedEnabled) addGermanOnly(context);
+         if (SettingsStatus.feedFilterEnabled) addAds(context);
+         if (SettingsStatus.feedFilterEnabled) addKindsOfPost(context);
+         if (SettingsStatus.feedFilterEnabled) addLimits(context);
+@@ -72,6 +73,39 @@ public class FeedFilterPreferenceCategory extends ConditionalPreferenceCategory
+     }
+ 
+ 
++    /** German only feed, a patch of its own that runs on Feed filter's hooks. */
++    private void addGermanOnly(Context context) {
++        addPreference(new SectionHeadingPreference(context, "German only"));
++        addPreference(new TogglePreference(context, "German only feed",
++                "Shows only German videos in For You. The caption language decides, then the "
++                        + "description and text stickers.",
++                Settings.GERMAN_ONLY_FEED));
++        addPreference(new TogglePreference(context, "Hide videos with an unclear language",
++                "Also hides videos that give no sign of their language, like one with only emoji in "
++                        + "its description. Off shows more videos, and some won't be German.",
++                Settings.GERMAN_HIDE_UNCLEAR));
++        addPreference(new InputTextPreference(context, "Creators that count as German",
++                "Separate account handles or user IDs with commas. Their videos always count as "
++                        + "German, whatever the caption says. Your other filters still apply.",
++                Settings.GERMAN_CREATORS)
++                .withCheck(CreatorExceptions::entryProblem)
++                .withNameKeyboard());
++        addPreference(new NumberInputPreference(context, "Extra batches to search",
++                "How many more batches to ask TikTok for when one has too few German videos. More "
++                        + "finds more German videos and uses more data. Zero turns the search off.",
++                Settings.GERMAN_EXTRA_PAGES, "%1$s batch", "%1$s batches").zeroMeansOff());
++        addPreference(new NumberInputPreference(context, "German videos to look for",
++                "The search stops once it has this many. Fewer loads faster.",
++                Settings.GERMAN_VIDEOS_WANTED, "%1$s video", "%1$s videos"));
++        addPreference(new NumberInputPreference(context, "Longest search",
++                "Seconds. After this long no more batches are asked for, and you get what was found.",
++                Settings.GERMAN_SEARCH_SECONDS, "%1$s second", "%1$s seconds"));
++        addPreference(new TogglePreference(context, "Skip leftover videos",
++                "When a search finds nothing German, one other video stays so the feed can load more. "
++                        + "This swipes past it for you.",
++                Settings.GERMAN_AUTO_SKIP));
++    }
++
+     private void addKindsOfPost(Context context) {
+         addPreference(new SectionHeadingPreference(context, "Kinds of post"));
+         addPreference(new TogglePreference(
+diff --git a/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyFeedTest.java b/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyFeedTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..7719c08e16cf4871dcf12f016f3be23f4ec08e12
+--- /dev/null
++++ b/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyFeedTest.java
+@@ -0,0 +1,141 @@
++package app.morphe.extension.tiktok.feedfilter;
++
++import static org.junit.Assert.assertEquals;
++
++import app.morphe.extension.shared.Utils;
++import app.morphe.extension.tiktok.settings.Settings;
++import app.morphe.extension.tiktok.settings.SettingsStatus;
++import com.ss.android.ugc.aweme.feed.model.Aweme;
++import com.ss.android.ugc.aweme.feed.model.FeedItemList;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++import org.junit.After;
++import org.junit.Before;
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.robolectric.RobolectricTestRunner;
++import org.robolectric.RuntimeEnvironment;
++import org.robolectric.annotation.Config;
++
++/** German only feed on For You: what stays, what a batch with no German keeps, and when it's off. */
++@RunWith(RobolectricTestRunner.class)
++@Config(manifest = Config.NONE, sdk = 28)
++public class GermanOnlyFeedTest {
++    public static final class Caption {
++        final String code;
++        Caption(String code) { this.code = code; }
++        public boolean isOriginalCaption() { return true; }
++        public String getLanguageCode() { return code; }
++    }
++    public static final class Author {
++        final String handle;
++        Author(String handle) { this.handle = handle; }
++        public String getUniqueId() { return handle; }
++    }
++    public static final class CaptionModel {
++        public List<Caption> captionList;
++    }
++    public static final class Video {
++        final CaptionModel model = new CaptionModel();
++        Video(String code) { model.captionList = List.of(new Caption(code)); }
++        public Object getCaptionModel() { return model; }
++    }
++    public static final class Item extends Aweme {
++        final String aid;
++        final String desc;
++        final Video video;
++        Item(String aid, String desc, String code) {
++            this.aid = aid;
++            this.desc = desc;
++            video = code == null ? null : new Video(code);
++        }
++        @Override public String getAid() { return aid; }
++        @Override public String getShareUrl() { return null; }
++        @Override public String getDesc() { return desc; }
++        public Object getVideo() { return video; }
++        public Object getAuthor() { return new Author(aid); }
++    }
++
++    @Before public void reset() {
++        Utils.setContext(RuntimeEnvironment.getApplication());
++        SettingsStatus.germanOnlyFeedEnabled = true;
++        Settings.REMOVE_ADS.save(false);
++        Settings.GERMAN_ONLY_FEED.save(true);
++        FeedItemsFilter.resetDiagnosticsForTests();
++    }
++
++    @After public void restore() {
++        SettingsStatus.germanOnlyFeedEnabled = false;
++        Settings.REMOVE_ADS.resetToDefault();
++        Settings.GERMAN_ONLY_FEED.resetToDefault();
++        FeedItemsFilter.resetDiagnosticsForTests();
++    }
++
++    private static FeedItemList page(Item... items) {
++        FeedItemList page = new FeedItemList();
++        page.items = new ArrayList<>(Arrays.asList(items));
++        return page;
++    }
++
++    private static List<String> aids(FeedItemList page) {
++        List<String> aids = new ArrayList<>();
++        for (Object item : page.items) aids.add(((Aweme) item).getAid());
++        return aids;
++    }
++
++    private static List<String> forYou(Item... items) {
++        FeedItemList page = page(items);
++        FeedItemsFilter.filter(page);
++        return aids(page);
++    }
++
++    private static final Item ENGLISH = new Item("english", "this is what you need", null);
++    private static final Item EMOJI = new Item("emoji", "😂", null);
++    private static final Item GERMAN = new Item("german", "Das ist mein neues Auto", null);
++
++    @Test public void onlyGermanVideosStay() {
++        assertEquals(List.of("german", "spoken"), forYou(ENGLISH, GERMAN, EMOJI,
++                new Item("spoken", "😂", "de-DE"),
++                new Item("dubbed", "Das ist mein neues Auto", "en")));
++    }
++
++    @Test public void aBatchWithNoGermanKeepsOneAndRatherAnUnknownOne() {
++        assertEquals(List.of("emoji"), forYou(ENGLISH, EMOJI));
++        assertEquals(List.of("english"), forYou(ENGLISH));
++    }
++
++    @Test public void theOneKeptStaysWhenTheListIsReadAgain() {
++        FeedItemList page = page(ENGLISH, EMOJI);
++        FeedItemsFilter.filter(page);
++        page.items.add(GERMAN);
++        FeedItemsFilter.filterOnRead(page);
++        assertEquals(List.of("emoji", "german"), aids(page));
++    }
++
++    @Test public void unclearVideosAndNamedCreatorsFollowTheirSettings() {
++        Settings.GERMAN_HIDE_UNCLEAR.save(false);
++        Settings.GERMAN_CREATORS.save("@English");
++        try {
++            assertEquals(List.of("english", "german", "emoji"), forYou(ENGLISH, GERMAN, EMOJI,
++                    new Item("spanish", "Cuando no hay comida en la casa", null)));
++        } finally {
++            Settings.GERMAN_HIDE_UNCLEAR.resetToDefault();
++            Settings.GERMAN_CREATORS.resetToDefault();
++        }
++    }
++
++    @Test public void aListTheReaderOpenedIsLeftAlone() {
++        FeedItemList page = page(ENGLISH, GERMAN);
++        FeedItemsFilter.filterOnRead(page);
++        assertEquals(List.of("english", "german"), aids(page));
++    }
++
++    @Test public void offOrWithoutItsPatchNothingIsHidden() {
++        Settings.GERMAN_ONLY_FEED.save(false);
++        assertEquals(List.of("english", "german"), forYou(ENGLISH, GERMAN));
++        Settings.GERMAN_ONLY_FEED.save(true);
++        SettingsStatus.germanOnlyFeedEnabled = false;
++        assertEquals(List.of("english", "german"), forYou(ENGLISH, GERMAN));
++    }
++}
+diff --git a/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyRefillTest.java b/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyRefillTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ce996f99ae052935e9b57b82eb07b89ee02b2ea
+--- /dev/null
++++ b/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlyRefillTest.java
+@@ -0,0 +1,169 @@
++package app.morphe.extension.tiktok.feedfilter;
++
++import static org.junit.Assert.assertEquals;
++
++import app.morphe.extension.shared.Utils;
++import app.morphe.extension.tiktok.settings.Settings;
++import app.morphe.extension.tiktok.settings.SettingsStatus;
++import com.ss.android.ugc.aweme.feed.model.Aweme;
++import com.ss.android.ugc.aweme.feed.model.FeedItemList;
++import java.util.ArrayDeque;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++import org.junit.After;
++import org.junit.Before;
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.robolectric.RobolectricTestRunner;
++import org.robolectric.RuntimeEnvironment;
++import org.robolectric.annotation.Config;
++
++/** A For You page short of German videos is filled from further pages before the feed gets it. */
++@RunWith(RobolectricTestRunner.class)
++@Config(manifest = Config.NONE, sdk = 28)
++public class GermanOnlyRefillTest {
++    /** Stands in for TikTok's service: every page it returns goes through the filter hook. */
++    public static final class Service {
++        final ArrayDeque<FeedItemList> pages = new ArrayDeque<>();
++        int asked;
++        long tookMs;
++        long now;
++
++        public FeedItemList fetchFeedList(String params) {
++            GermanOnlyRefill.onFetch(this, params);
++            asked++;
++            now += tookMs;
++            if (pages.isEmpty()) throw new IllegalStateException("offline");
++            FeedItemList page = pages.poll();
++            FeedItemsFilter.filter(page);
++            return page;
++        }
++    }
++
++    private final Service service = new Service();
++    private int next;
++
++    @Before public void reset() {
++        Utils.setContext(RuntimeEnvironment.getApplication());
++        SettingsStatus.germanOnlyFeedEnabled = true;
++        Settings.REMOVE_ADS.save(false);
++        Settings.GERMAN_ONLY_FEED.save(true);
++        FeedItemsFilter.resetDiagnosticsForTests();
++        GermanOnlySkip.resetForTests();
++        GermanOnlyRefill.clock = () -> service.now;
++    }
++
++    @After public void restore() {
++        SettingsStatus.germanOnlyFeedEnabled = false;
++        Settings.REMOVE_ADS.resetToDefault();
++        Settings.GERMAN_ONLY_FEED.resetToDefault();
++        GermanOnlySkip.resetForTests();
++        GermanOnlyRefill.clock = () -> System.nanoTime() / 1_000_000L;
++    }
++
++    private void page(String kinds) {
++        FeedItemList page = new FeedItemList();
++        page.items = new ArrayList<>();
++        for (char kind : kinds.toCharArray()) {
++            page.items.add(new GermanOnlyFeedTest.Item(kind + "" + next++,
++                    kind == 'g' ? "Das ist mein neues Auto" : "this is what you need", null));
++        }
++        service.pages.add(page);
++    }
++
++    /** Fetches off the main thread, as TikTok does. */
++    private List<String> fetch() throws Exception {
++        List<String> aids = new ArrayList<>();
++        Throwable[] failed = new Throwable[1];
++        Thread thread = new Thread(() -> {
++            try {
++                for (Object item : service.fetchFeedList("request").items) aids.add(((Aweme) item).getAid());
++            } catch (Throwable failure) {
++                failed[0] = failure;
++            }
++        });
++        thread.start();
++        thread.join();
++        if (failed[0] != null) throw new AssertionError(failed[0]);
++        return aids;
++    }
++
++    @Test public void aForeignPageIsFilledWithGermanVideosAndKeepsNoForeignOne() throws Exception {
++        page("eee");
++        page("ege");
++        page("eee");
++        page("gge");
++        page("geg");
++        page("ggg");
++        assertEquals(Arrays.asList("g4", "g9", "g10", "g12", "g14"), fetch());
++        assertEquals(5, service.asked);
++    }
++
++    @Test public void aPageWithEnoughAsksForNothing() throws Exception {
++        page("gegggee");
++        page("ggg");
++        assertEquals(4, fetch().size());
++        assertEquals(1, service.asked);
++    }
++
++    @Test public void pagesAndTimeAreBounded() throws Exception {
++        for (int i = 0; i < 30; i++) page("eee");
++        assertEquals(1, fetch().size());
++        assertEquals(1 + Settings.GERMAN_EXTRA_PAGES.defaultValue, service.asked);
++        service.asked = 0;
++        service.tookMs = 2500;
++        assertEquals(1, fetch().size());
++        assertEquals(4, service.asked);
++    }
++
++    @Test public void theSettingsDecideHowMuchIsSearched() throws Exception {
++        Settings.GERMAN_EXTRA_PAGES.save(0);
++        Settings.GERMAN_VIDEOS_WANTED.save(1);
++        try {
++            page("eee");
++            page("ggg");
++            fetch();
++            assertEquals(1, service.asked);
++            Settings.GERMAN_EXTRA_PAGES.save(3);
++            page("gee");
++            fetch();
++            assertEquals(2, service.asked);
++            service.pages.clear();
++            for (int i = 0; i < 9; i++) page("eee");
++            fetch();
++            assertEquals(6, service.asked);
++        } finally {
++            Settings.GERMAN_EXTRA_PAGES.resetToDefault();
++            Settings.GERMAN_VIDEOS_WANTED.resetToDefault();
++        }
++    }
++
++    @Test public void aFailureKeepsWhatWasFoundAndRepeatsEndIt() throws Exception {
++        page("eee");
++        page("gee");
++        assertEquals(Arrays.asList("g3"), fetch());
++
++        service.asked = 0;
++        page("ee");
++        FeedItemList first = service.pages.peek();
++        FeedItemList same = new FeedItemList();
++        same.items = new ArrayList<>(first.items);
++        service.pages.add(same);
++        page("ggg");
++        fetch();
++        assertEquals(2, service.asked);
++    }
++
++    @Test public void aSingleVideoAndTheSwitchOffAreLeftAlone() throws Exception {
++        page("e");
++        page("ggg");
++        assertEquals(1, fetch().size());
++        assertEquals(1, service.asked);
++        service.pages.clear();
++        Settings.GERMAN_ONLY_FEED.save(false);
++        page("eee");
++        page("ggg");
++        assertEquals(3, fetch().size());
++    }
++}
+diff --git a/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlySkipTest.java b/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlySkipTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..9c395909a2127c5d09b34051d3dbb827a470e657
+--- /dev/null
++++ b/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanOnlySkipTest.java
+@@ -0,0 +1,110 @@
++package app.morphe.extension.tiktok.feedfilter;
++
++import static org.junit.Assert.assertEquals;
++
++import app.morphe.extension.tiktok.settings.Settings;
++import app.morphe.extension.tiktok.settings.SettingsStatus;
++import app.morphe.extension.shared.Utils;
++import java.util.ArrayDeque;
++import java.util.ArrayList;
++import java.util.List;
++import org.junit.After;
++import org.junit.Before;
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.robolectric.RobolectricTestRunner;
++import org.robolectric.RuntimeEnvironment;
++import org.robolectric.annotation.Config;
++
++/** The one video a batch without German keeps is passed over, once, and not without end. */
++@RunWith(RobolectricTestRunner.class)
++@Config(manifest = Config.NONE, sdk = 28)
++public class GermanOnlySkipTest {
++    private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
++    private final List<String> skipped = new ArrayList<>();
++    private int asked;
++    private int refusals;
++
++    @Before public void reset() {
++        Utils.setContext(RuntimeEnvironment.getApplication());
++        GermanOnlySkip.resetForTests();
++        SettingsStatus.germanOnlyFeedEnabled = true;
++        Settings.GERMAN_ONLY_FEED.save(true);
++        GermanOnlySkip.later = (task, delay) -> tasks.add(task);
++        GermanOnlySkip.mover = aid -> {
++            asked++;
++            if (refusals-- > 0) return false;
++            skipped.add(aid);
++            return true;
++        };
++    }
++
++    @After public void restore() {
++        SettingsStatus.germanOnlyFeedEnabled = false;
++        Settings.GERMAN_ONLY_FEED.resetToDefault();
++        GermanOnlySkip.resetForTests();
++    }
++
++    private void show(String aid) {
++        GermanOnlySkip.onCurrentVideo(aid);
++        while (!tasks.isEmpty()) tasks.poll().run();
++    }
++
++    @Test public void onlyAKeptVideoIsSkippedAndOnlyOnce() {
++        GermanOnlySkip.kept("foreign");
++        show("german");
++        show("foreign");
++        show("foreign");
++        assertEquals(List.of("foreign"), skipped);
++    }
++
++    @Test public void itWaitsForTheNextBatchButNotForever() {
++        GermanOnlySkip.kept("a");
++        refusals = 5;
++        show("a");
++        assertEquals(List.of("a"), skipped);
++        assertEquals(6, asked);
++
++        GermanOnlySkip.kept("b");
++        asked = 0;
++        refusals = 1000;
++        show("b");
++        assertEquals(GermanOnlySkip.MAX_TRIES, asked);
++    }
++
++    @Test public void aSwipeOrTheSwitchEndsTheWait() {
++        GermanOnlySkip.kept("a");
++        GermanOnlySkip.onCurrentVideo("a");
++        show("b");
++        GermanOnlySkip.onCurrentVideo("a");
++        Settings.GERMAN_ONLY_FEED.save(false);
++        while (!tasks.isEmpty()) tasks.poll().run();
++        assertEquals(List.of(), skipped);
++    }
++
++    @Test public void theSkipHasASwitchOfItsOwn() {
++        Settings.GERMAN_AUTO_SKIP.save(false);
++        try {
++            GermanOnlySkip.kept("a");
++            show("a");
++            assertEquals(List.of(), skipped);
++        } finally {
++            Settings.GERMAN_AUTO_SKIP.resetToDefault();
++        }
++    }
++
++    @Test public void aLongRunLeavesOneOnScreenAndAGermanVideoStartsTheCountAgain() {
++        for (int i = 0; i <= GermanOnlySkip.MAX_IN_A_ROW; i++) {
++            GermanOnlySkip.kept("a" + i);
++            show("a" + i);
++        }
++        assertEquals(GermanOnlySkip.MAX_IN_A_ROW, skipped.size());
++        skipped.clear();
++        for (int i = 0; i < GermanOnlySkip.MAX_IN_A_ROW * 2; i++) {
++            if (i % 10 == 0) show("german" + i);
++            GermanOnlySkip.kept("b" + i);
++            show("b" + i);
++        }
++        assertEquals(GermanOnlySkip.MAX_IN_A_ROW * 2, skipped.size());
++    }
++}
+diff --git a/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanTextTest.java b/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanTextTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..78f10d95b6428b5aa42b30ea436bd1d43f397d78
+--- /dev/null
++++ b/extensions/tiktok/src/test/java/app/morphe/extension/tiktok/feedfilter/GermanTextTest.java
+@@ -0,0 +1,47 @@
++package app.morphe.extension.tiktok.feedfilter;
++
++import static org.junit.Assert.assertEquals;
++
++import org.junit.Test;
++
++/** German only feed's guess at a description's language. */
++public class GermanTextTest {
++    private static void all(GermanText.Verdict expected, String... texts) {
++        for (String text : texts) assertEquals(text, expected, GermanText.of(text));
++    }
++
++    @Test public void germanDescriptionsReadAsGerman() {
++        all(GermanText.Verdict.GERMAN,
++                "Wenn der Chef dich am Sonntag anruft 😂 #fyp",
++                "Das ist mein neues Auto",
++                "Schnelles Rezept für heute Abend",
++                "Warum macht er das?",
++                "so war das nicht geplant",
++                "POV: du bist im Büro und alle sind krank",
++                "Folgt mir für mehr! #viral #foryou",
++                "Tag 3 im Fitnessstudio, ich kann nicht mehr",
++                "😂😂 #fürdich #lustig",
++                "Mein Outfit of the day #ootd #deutschland");
++    }
++
++    @Test public void otherLanguagesDoNot() {
++        all(GermanText.Verdict.OTHER,
++                "When you die in the game and your friends laugh",
++                "this is what I was talking about",
++                "how to learn German fast #deutschlernen #germany",
++                "Dit is het leukste wat ik ooit heb gezien",
++                "Cuando tu mamá te dice que no hay comida en la casa",
++                "quand tu dis à ta mère que tu es dans la voiture",
++                "det är så här jag gör det på jobbet",
++                "Bu çok güzel bir gün ve ben mutluyum",
++                "não sei o que fazer com isso",
++                "هذا الفيديو رائع جدا",
++                "это очень смешно",
++                "今日のお昼ごはん");
++    }
++
++    @Test public void nothingToGoOnIsUnknown() {
++        all(GermanText.Verdict.UNKNOWN, "", null, "   ", "😂😂😂", "#fyp #viral #foryou", "@someone.else",
++                "https://example.com/der/die/das", "Berlin");
++    }
++}
+diff --git a/patches/src/main/kotlin/app/morphe/patches/tiktok/feedfilter/GermanOnlyFeedPatch.kt b/patches/src/main/kotlin/app/morphe/patches/tiktok/feedfilter/GermanOnlyFeedPatch.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..575c0a4dbb07eca3f6d199d4feea5b437d3edb2f
+--- /dev/null
++++ b/patches/src/main/kotlin/app/morphe/patches/tiktok/feedfilter/GermanOnlyFeedPatch.kt
+@@ -0,0 +1,44 @@
++/*
++ * Copyright 2026 Hushfeed contributors
++ * https://github.com/SysAdminDoc/hushfeed
++ *
++ * Built on icysymmetra/tiktok-patches-for-morphe (GPL-3.0).
++ */
++package app.morphe.patches.tiktok.feedfilter
++
++import app.morphe.patches.shared.compat.AppCompatibilities
++import app.morphe.patches.tiktok.interaction.blockauthor.blockAuthorPatch
++import app.morphe.patches.tiktok.misc.settings.SettingsStatusLoadFingerprint
++import app.morphe.patches.tiktok.misc.settings.configurableBytecodePatch as bytecodePatch
++import app.morphe.patches.tiktok.misc.settings.settingsPatch
++import app.morphe.util.addInstruction
++
++/**
++ * The rule itself runs on Feed filter's hooks; this only turns it on in the extension. Skipping the
++ * video an all-foreign batch keeps needs the current video, which Block author button's hooks report.
++ */
++@Suppress("unused")
++val germanOnlyFeedPatch = bytecodePatch(
++    name = "German only feed",
++    description = "Shows only German videos in For You. It reads the video's caption language, or " +
++        "its description when there are no captions, and hides a video it can't tell is German. " +
++        "Starts on. Turn it off in Hushfeed settings > Feed filter.",
++    default = true,
++) {
++    category("Feed")
++    dependsOn(settingsPatch, feedFilterPatch, blockAuthorPatch)
++    compatibleWith(*AppCompatibilities.tiktok())
++    execute {
++        SettingsStatusLoadFingerprint.method.addInstruction(
++            0,
++            "invoke-static {}, Lapp/morphe/extension/tiktok/settings/SettingsStatus;->enableGermanOnlyFeed()V",
++        )
++        // The service and its one parameter, noted on the way in: by the return their registers
++        // may hold something else, and the refill needs both to make the same request again.
++        MainFeedResponseFingerprint.method.addInstruction(
++            0,
++            "invoke-static/range { p0 .. p1 }, Lapp/morphe/extension/tiktok/feedfilter/GermanOnlyRefill;" +
++                "->onFetch(Ljava/lang/Object;Ljava/lang/Object;)V",
++        )
++    }
++}
+-- 
+2.43.0
+
